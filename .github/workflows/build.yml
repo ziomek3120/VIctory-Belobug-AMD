@@ -1,0 +1,74 @@
+name: Build VIctory Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build Binaries (diag + release)
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build diagnostics profile (diag)
+        run: cargo build --locked --profile diag -p victory --features diagnostics
+
+      - name: Build release profile
+        run: cargo build --locked --release -p victory
+
+      - name: Stage artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/diag, dist/release | Out-Null
+
+          Copy-Item "target/diag/*.exe" "dist/diag/" -ErrorAction SilentlyContinue
+          Copy-Item "target/diag/*.dll" "dist/diag/" -ErrorAction SilentlyContinue
+
+          Copy-Item "target/release/*.exe" "dist/release/" -ErrorAction SilentlyContinue
+          Copy-Item "target/release/*.dll" "dist/release/" -ErrorAction SilentlyContinue
+
+          if (Test-Path "victory.example.toml") {
+            Copy-Item "victory.example.toml" "dist/"
+          }
+          if (Test-Path "scripts") {
+            Copy-Item "scripts" "dist/scripts" -Recurse
+          }
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VIctory-Windows-${{ github.sha }}
+          path: dist/
+          retention-days: 14
+
+      - name: Create GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/diag/*.exe
+            dist/release/*.exe
+            dist/victory.example.toml
